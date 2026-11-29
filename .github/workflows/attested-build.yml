@@ -1,0 +1,57 @@
+# Release provenance for Department of Efficiency.
+# This runs on a public GitHub-hosted Windows runner; no private sources are used.
+# For PRs/manual runs: build and package only. For v* tag pushes: attest DLL + ZIP
+# and create a DRAFT release (never publish automatically).
+name: Build and attest Department of Efficiency
+
+on:
+  pull_request:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  dll:
+    uses: memo33/sc4-dll-actions/.github/workflows/attested-build.yaml@089439ad8b5147ebb83759db3bd66cda46ae070a
+    with:
+      build-os: windows-2022
+      install-cmake: true
+      build-script: |
+        $ErrorActionPreference = 'Stop'
+        # A release tag must describe the public source's declared version.
+        if ($env:GITHUB_REF_TYPE -eq 'tag') {
+          $m = [regex]::Match((Get-Content -Raw -LiteralPath CMakeLists.txt), '(?m)^project\(DepartmentEfficiency VERSION (\d+\.\d+\.\d+)')
+          if (-not $m.Success -or $env:GITHUB_REF_NAME -ne "v$($m.Groups[1].Value)") {
+            throw "Release tag must be v<version> from public CMakeLists.txt"
+          }
+        }
+        # Only the three approved install files may enter the release package.
+        $expected = @('DepartmentEfficiency.dat', 'DepartmentEfficiency.dll', 'DepartmentEfficiency.ini') | Sort-Object
+        $actual = @(Get-ChildItem -LiteralPath release | Select-Object -ExpandProperty Name | Sort-Object)
+        if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $actual).Count -ne 0) {
+          throw 'release/ must contain only DepartmentEfficiency.dll, .dat and .ini'
+        }
+        cmake -S . -B build/attested -G 'Visual Studio 17 2022' -A Win32
+        if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+        cmake --build build/attested --config Release --parallel
+        if ($LASTEXITCODE -ne 0) { throw 'MSVC Win32 Release build failed' }
+
+        $dll = 'build/attested/Release/DepartmentEfficiency.dll'
+        if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw 'Built DLL is missing' }
+        New-Item -ItemType Directory -Force -Path 'build-output' | Out-Null
+        Copy-Item -LiteralPath $dll -Destination 'build-output/DepartmentEfficiency.dll'
+        Copy-Item -LiteralPath 'release/DepartmentEfficiency.dat' -Destination 'build-output/DepartmentEfficiency.dat'
+        Copy-Item -LiteralPath 'release/DepartmentEfficiency.ini' -Destination 'build-output/DepartmentEfficiency.ini'
+        $packed = @(Get-ChildItem -LiteralPath build-output -File | Select-Object -ExpandProperty Name | Sort-Object)
+        if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $packed).Count -ne 0) {
+          throw 'Packaged file inventory mismatch'
+        }
+      build-output: build-output
+      artifact-name: Department_of_Efficiency_${{ github.ref_type == 'tag' && github.ref_name || github.sha }}.zip
+      attestation-subject-path: DepartmentEfficiency.dll
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
