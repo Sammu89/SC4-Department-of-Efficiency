@@ -55,7 +55,7 @@ jobs:
         if (@(Compare-Object $expected $packed).Count -ne 0) { throw 'Incorrect ZIP contents' }
         Write-Host "Win32 DLL SHA-256: $((Get-FileHash $dll -Algorithm SHA256).Hash)"
       build-output: build-output
-      artifact-name: Department_of_Efficiency_rebuilt_1.0.3_\${{ github.sha }}.zip
+      artifact-name: Department_of_Efficiency_rebuilt_1.0.3_${{ github.sha }}.zip
       attestation-subject-path: DepartmentEfficiency.dll
     permissions:
       contents: write
@@ -76,19 +76,19 @@ jobs:
       attestations: write
       artifact-metadata: write
     outputs:
-      attestation_url: \${{ steps.provenance.outputs.attestation-url }}
+      attestation_url: ${{ steps.provenance.outputs.attestation-url }}
     steps:
       - name: Download exact ZIP made by memo33's build job
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: Department_of_Efficiency_rebuilt_1.0.3_\${{ github.sha }}.zip
-          path: \${{ runner.temp }}
+          name: Department_of_Efficiency_rebuilt_1.0.3_${{ github.sha }}.zip
+          path: ${{ runner.temp }}
           skip-decompress: true
       - name: Verify the exact three-file archive
         shell: bash
         run: |
           set -euo pipefail
-          zip="\${RUNNER_TEMP}/Department_of_Efficiency_rebuilt_1.0.3_\${GITHUB_SHA}.zip"
+          zip="${RUNNER_TEMP}/Department_of_Efficiency_rebuilt_1.0.3_${GITHUB_SHA}.zip"
           printf '%s\n' DepartmentEfficiency.dat DepartmentEfficiency.dll DepartmentEfficiency.ini > expected.txt
           unzip -Z -1 "$zip" | LC_ALL=C sort > actual.txt
           diff -u expected.txt actual.txt
@@ -100,11 +100,11 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
-            \${{ runner.temp }}/Department_of_Efficiency_rebuilt_1.0.3_\${{ github.sha }}.zip
+            ${{ runner.temp }}/Department_of_Efficiency_rebuilt_1.0.3_${{ github.sha }}.zip
             DepartmentEfficiency.dll
       - name: Independently verify both attestations
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -113,8 +113,8 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --source-digest "$GITHUB_SHA" \
               --deny-self-hosted-runners \
-              --signer-workflow "\${{ job.workflow_ref }}" \
-              --signer-digest "\${{ job.workflow_sha }}"
+              --signer-workflow "${{ job.workflow_ref }}" \
+              --signer-digest "${{ job.workflow_sha }}"
           done
 
   replace_release_asset:
@@ -127,12 +127,12 @@ jobs:
       - name: Download identical ZIP
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: Department_of_Efficiency_rebuilt_1.0.3_\${{ github.sha }}.zip
-          path: \${{ runner.temp }}
+          name: Department_of_Efficiency_rebuilt_1.0.3_${{ github.sha }}.zip
+          path: ${{ runner.temp }}
           skip-decompress: true
       - name: Reverify artifact before release mutation
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -140,16 +140,16 @@ jobs:
           gh attestation verify "$zip" \
             --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" \
             --deny-self-hosted-runners \
-            --signer-workflow "\${{ job.workflow_ref }}" --signer-digest "\${{ job.workflow_sha }}"
+            --signer-workflow "${{ job.workflow_ref }}" --signer-digest "${{ job.workflow_sha }}"
           unzip -p "$zip" DepartmentEfficiency.dll > DepartmentEfficiency.dll
           gh attestation verify DepartmentEfficiency.dll \
             --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" \
             --deny-self-hosted-runners \
-            --signer-workflow "\${{ job.workflow_ref }}" --signer-digest "\${{ job.workflow_sha }}"
+            --signer-workflow "${{ job.workflow_ref }}" --signer-digest "${{ job.workflow_sha }}"
       - name: Preserve original and publish validated rebuild under existing name
         env:
-          GH_TOKEN: \${{ github.token }}
-          CERT_URL: \${{ needs.attest_existing.outputs.attestation_url }}
+          GH_TOKEN: ${{ github.token }}
+          CERT_URL: ${{ needs.attest_existing.outputs.attestation_url }}
         shell: bash
         run: |
           set -euo pipefail
@@ -174,7 +174,7 @@ jobs:
           fi
           mkdir -p original-backup checked-upload
           gh release download v1.0.3 --repo "$GITHUB_REPOSITORY" --pattern "$main_name" --dir original-backup
-          echo "\${expected_old#sha256:}  original-backup/$main_name" | sha256sum -c -
+          echo "${expected_old#sha256:}  original-backup/$main_name" | sha256sum -c -
 
           zip="$RUNNER_TEMP/Department_of_Efficiency_rebuilt_1.0.3_$GITHUB_SHA.zip"
           cp "$zip" "$main_name"
@@ -193,7 +193,7 @@ jobs:
           echo "$new_hash  checked-upload/$main_name" | sha256sum -c -
           gh attestation verify "checked-upload/$main_name" --repo "$GITHUB_REPOSITORY" \
             --source-digest "$GITHUB_SHA" --deny-self-hosted-runners \
-            --signer-workflow "\${{ job.workflow_ref }}" --signer-digest "\${{ job.workflow_sha }}"
+            --signer-workflow "${{ job.workflow_ref }}" --signer-digest "${{ job.workflow_sha }}"
 
           previous_body="$(jq -r '.body // ""' <<<"$release")"
           {
