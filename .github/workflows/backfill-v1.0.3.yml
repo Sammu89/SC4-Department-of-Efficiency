@@ -1,0 +1,209 @@
+# One-off provenance backfill for the already-published v1.0.3.
+# Uses memo33's pinned reusable build. No release is modified on PRs.
+# The original public 1.0.3 ZIP is retained as a labelled legacy backup.
+name: Rebuild and attest existing v1.0.3
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/backfill-v1.0.3.yml
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/backfill-v1.0.3.yml
+  workflow_dispatch:
+
+jobs:
+  build:
+    uses: memo33/sc4-dll-actions/.github/workflows/attested-build.yaml@089439ad8b5147ebb83759db3bd66cda46ae070a
+    with:
+      build-os: windows-2022
+      install-cmake: true
+      build-script: |
+        $ErrorActionPreference = 'Stop'
+        # Protect the historical release: build *only* the published v1.0.3
+        # source, CMake recipe, DAT and INI; ignore the historical binary.
+        git fetch --depth=1 origin refs/tags/v1.0.3:refs/tags/v1.0.3
+        if ($LASTEXITCODE -ne 0) { throw 'Could not fetch v1.0.3 tag' }
+        git diff --exit-code v1.0.3 HEAD -- CMakeLists.txt source release/DepartmentEfficiency.dat release/DepartmentEfficiency.ini
+        if ($LASTEXITCODE -ne 0) { throw 'Public build inputs differ from v1.0.3 tag' }
+        $cmake = Get-Content -Raw -LiteralPath CMakeLists.txt
+        if ($cmake -notmatch '(?m)^project\(DepartmentEfficiency VERSION 1\.0\.3 LANGUAGES CXX\)') {
+          throw 'Public source does not declare version 1.0.3'
+        }
+        $expected = @('DepartmentEfficiency.dat','DepartmentEfficiency.dll','DepartmentEfficiency.ini') | Sort-Object
+        $actual = @(Get-ChildItem -LiteralPath release -Force | Select-Object -ExpandProperty Name | Sort-Object)
+        if (@(Compare-Object $expected $actual).Count -ne 0) { throw 'Unexpected release inventory' }
+        cmake -S . -B build/attested -G 'Visual Studio 17 2022' -A Win32
+        if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+        cmake --build build/attested --config Release --parallel
+        if ($LASTEXITCODE -ne 0) { throw 'MSVC Win32 build failed' }
+        $dll = 'build/attested/Release/DepartmentEfficiency.dll'
+        if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw 'Missing built DLL' }
+        # Explicit PE/COFF machine check: IMAGE_FILE_MACHINE_I386 = 0x014c.
+        $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $dll))
+        $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+        if ([Text.Encoding]::ASCII.GetString($bytes,$pe,4) -ne "PE$([char]0)$([char]0)" -or
+            [BitConverter]::ToUInt16($bytes,$pe+4) -ne 0x14c) {
+          throw 'DLL is not a Windows x86 PE file'
+        }
+        New-Item -ItemType Directory -Path build-output -Force | Out-Null
+        Copy-Item -LiteralPath $dll -Destination build-output/DepartmentEfficiency.dll
+        Copy-Item -LiteralPath release/DepartmentEfficiency.dat -Destination build-output/DepartmentEfficiency.dat
+        Copy-Item -LiteralPath release/DepartmentEfficiency.ini -Destination build-output/DepartmentEfficiency.ini
+        $packed = @(Get-ChildItem build-output | Select-Object -ExpandProperty Name | Sort-Object)
+        if (@(Compare-Object $expected $packed).Count -ne 0) { throw 'Incorrect ZIP contents' }
+        Write-Host "Win32 DLL SHA-256: $((Get-FileHash $dll -Algorithm SHA256).Hash)"
+      build-output: build-output
+      artifact-name: Department_of_Efficiency_rebuilt_1.0.3_${{ github.sha }}.zip
+      attestation-subject-path: DepartmentEfficiency.dll
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+
+  attest_existing:
+    if: |
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+       startsWith(github.event.head_commit.message, 'ci: backfill attestation for Department of Efficiency v1.0.3')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    needs: build
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    outputs:
+      attestation_url: ${{ steps.provenance.outputs.attestation-url }}
+    steps:
+      - name: Download exact ZIP made by memo33's build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Department_of_Efficiency_rebuilt_1.0.3_${{ github.sha }}.zip
+          path: ${{ runner.temp }}
+          skip-decompress: true
+      - name: Verify the exact three-file archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip="${RUNNER_TEMP}/Department_of_Efficiency_rebuilt_1.0.3_${GITHUB_SHA}.zip"
+          printf '%s\n' DepartmentEfficiency.dat DepartmentEfficiency.dll DepartmentEfficiency.ini > expected.txt
+          unzip -Z -1 "$zip" | LC_ALL=C sort > actual.txt
+          diff -u expected.txt actual.txt
+          unzip -p "$zip" DepartmentEfficiency.dll > DepartmentEfficiency.dll
+          file DepartmentEfficiency.dll
+          sha256sum "$zip" DepartmentEfficiency.dll
+      - name: Attest both newly compiled DLL and ZIP
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/Department_of_Efficiency_rebuilt_1.0.3_${{ github.sha }}.zip
+            DepartmentEfficiency.dll
+      - name: Independently verify both attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in "$RUNNER_TEMP/Department_of_Efficiency_rebuilt_1.0.3_$GITHUB_SHA.zip" DepartmentEfficiency.dll; do
+            gh attestation verify "$f" \
+              --repo "$GITHUB_REPOSITORY" \
+              --source-digest "$GITHUB_SHA" \
+              --deny-self-hosted-runners \
+              --signer-workflow "${{ job.workflow_ref }}" \
+              --signer-digest "${{ job.workflow_sha }}"
+          done
+
+  replace_release_asset:
+    needs: attest_existing
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - name: Download identical ZIP
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Department_of_Efficiency_rebuilt_1.0.3_${{ github.sha }}.zip
+          path: ${{ runner.temp }}
+          skip-decompress: true
+      - name: Reverify artifact before release mutation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/Department_of_Efficiency_rebuilt_1.0.3_$GITHUB_SHA.zip"
+          gh attestation verify "$zip" \
+            --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" \
+            --deny-self-hosted-runners \
+            --signer-workflow "${{ job.workflow_ref }}" --signer-digest "${{ job.workflow_sha }}"
+          unzip -p "$zip" DepartmentEfficiency.dll > DepartmentEfficiency.dll
+          gh attestation verify DepartmentEfficiency.dll \
+            --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" \
+            --deny-self-hosted-runners \
+            --signer-workflow "${{ job.workflow_ref }}" --signer-digest "${{ job.workflow_sha }}"
+      - name: Preserve original and publish validated rebuild under existing name
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CERT_URL: ${{ needs.attest_existing.outputs.attestation_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          main_name="Department_of_Efficiency_1.0.3.zip"
+          legacy_name="Department_of_Efficiency_1.0.3_original_unattested.zip"
+          expected_old="sha256:0f817c3a9505299d934671139dedbe2f26f082ad4523aeaa3251dc1409f130ad"
+          release="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v1.0.3")"
+          if [[ "$(jq -r '.immutable // false' <<<"$release")" == "true" ]]; then
+            echo "::error::Release is immutable; no assets will be changed"
+            exit 1
+          fi
+          if jq -e --arg n "$legacy_name" '.assets[] | select(.name == $n)' <<<"$release" >/dev/null; then
+            echo "::error::Legacy backup already exists. Refusing to overwrite."
+            exit 1
+          fi
+          original="$(jq -c --arg n "$main_name" '.assets[] | select(.name == $n)' <<<"$release")"
+          original_id="$(jq -r '.id' <<<"$original")"
+          original_digest="$(jq -r '.digest' <<<"$original")"
+          if [[ -z "$original_id" || "$original_digest" != "$expected_old" ]]; then
+            echo "::error::Published original asset changed; refusing replacement"
+            exit 1
+          fi
+          mkdir -p original-backup checked-upload
+          gh release download v1.0.3 --repo "$GITHUB_REPOSITORY" --pattern "$main_name" --dir original-backup
+          echo "${expected_old#sha256:}  original-backup/$main_name" | sha256sum -c -
+
+          zip="$RUNNER_TEMP/Department_of_Efficiency_rebuilt_1.0.3_$GITHUB_SHA.zip"
+          cp "$zip" "$main_name"
+          new_hash="$(sha256sum "$main_name" | cut -d' ' -f1)"
+
+          # Rename, never delete, the original asset, so a rollback remains possible.
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$original_id" \
+            -f name="$legacy_name" -f label="Original 1.0.3 ZIP (legacy, without attestation)" >/dev/null
+          if ! gh release upload v1.0.3 "$main_name" --repo "$GITHUB_REPOSITORY"; then
+            echo "::error::Upload failed; restoring original filename"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$original_id" \
+              -f name="$main_name" -f label="" >/dev/null || true
+            exit 1
+          fi
+          gh release download v1.0.3 --repo "$GITHUB_REPOSITORY" --pattern "$main_name" --dir checked-upload
+          echo "$new_hash  checked-upload/$main_name" | sha256sum -c -
+          gh attestation verify "checked-upload/$main_name" --repo "$GITHUB_REPOSITORY" \
+            --source-digest "$GITHUB_SHA" --deny-self-hosted-runners \
+            --signer-workflow "${{ job.workflow_ref }}" --signer-digest "${{ job.workflow_sha }}"
+
+          previous_body="$(jq -r '.body // ""' <<<"$release")"
+          {
+            printf '%s\n\n' "### Verified rebuild of v1.0.3 (29 November 2026)"
+            printf '%s\n' "The primary ZIP was recompiled from the public v1.0.3 code with GitHub-hosted Windows/MSVC Win32 through memo33's pinned build workflow."
+            printf '%s\n' "This new ZIP and its DLL have GitHub Artifact Attestations: $CERT_URL"
+            printf '%s\n' "Verify the downloaded ZIP or the extracted DLL using \`gh attestation verify FILE --repo $GITHUB_REPOSITORY --source-digest $GITHUB_SHA --deny-self-hosted-runners\`."
+            printf '%s\n' "The original ZIP is preserved as \`$legacy_name\` for rollback; it has no build attestation."
+            printf '%s\n\n' "This is a new binary build of the same 1.0.3 sources, not a retroactive attestation of the original binary. The compilation passed, but an in-game retest of the rebuilt binary has not been performed."
+            printf '%s\n' "$previous_body"
+          } > release-notes.md
+          gh release edit v1.0.3 --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+          echo "Replacement ZIP digest: sha256:$new_hash"
