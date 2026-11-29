@@ -1,5 +1,25 @@
 # Verified DLL builds and provenance
 
+## Attested rebuild of the existing v1.0.3 (29 November 2026)
+
+The **primary download** of [v1.0.3](https://github.com/Sammu89/SC4-Department-of-Efficiency/releases/tag/v1.0.3) was replaced with a freshly compiled, attested copy of the unchanged public 1.0.3 source. The previous ZIP is retained on the same release as `Department_of_Efficiency_1.0.3_original_unattested.zip`.
+
+- [Successful build / attestation / release run](https://github.com/Sammu89/SC4-Department-of-Efficiency/actions/runs/46213632360).
+- [Provenance attestation](https://github.com/Sammu89/SC4-Department-of-Efficiency/attestations/73587454).
+- [Exact one-off workflow source](https://github.com/Sammu89/SC4-Department-of-Efficiency/blob/fad143566f1c5c1c9e687589566f3de74f7d7ba8/.github/workflows/backfill-v1.0.3.yml).
+- Main ZIP digest: `sha256:60f3580dba65cefc942304968758f81d03291f3473b4ada3b3547dce848813b7`.
+- Original legacy ZIP digest: `sha256:0f817c3a9505299d934671139dedbe2f26f082ad4523aeaa3251dc1409f130ad`.
+
+To verify the new v1.0.3 ZIP or its extracted DLL:
+
+```sh
+gh attestation verify Department_of_Efficiency_1.0.3.zip --repo Sammu89/SC4-Department-of-Efficiency --source-digest fad143566f1c5c1c9e687589566f3de74f7d7ba8 --deny-self-hosted-runners
+gh attestation verify DepartmentEfficiency.dll --repo Sammu89/SC4-Department-of-Efficiency --source-digest fad143566f1c5c1c9e687589566f3de74f7d7ba8 --deny-self-hosted-runners
+```
+
+This one-off provenance **was signed in this repository**, after using memo33's pinned reusable workflow for the build. For the *future* tagged-release workflow below, the signing workflow is memo33's. The original 1.0.3 binary was **not** retroactively attested. The rebuilt binary has passed compilation and provenance verification, but **has not been tested in-game**.
+
+
 Starting with the **first future release using this workflow**, the Department of
 Efficiency DLL is built from this **public repository** using GitHub-hosted Windows
 runners, CMake and MSVC for **Win32/x86**. The build and attestation use the
@@ -49,5 +69,4 @@ https://github.com/Sammu89/SC4-Department-of-Efficiency/attestations
 Successful verification links the file to a public source commit and the
 declared GitHub build workflow. It does **not** promise the software is free
 of defects or vulnerabilities, nor that an independent build would be
-byte-for-byte identical. **Existing v1.0.3 binaries are not retroactively
-attested by this workflow.**
+byte-for-byte identical. **The legacy original v1.0.3 binary is not retroactively attested.**
